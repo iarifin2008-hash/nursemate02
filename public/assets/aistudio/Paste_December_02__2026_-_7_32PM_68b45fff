@@ -1,0 +1,1122 @@
+NurseMate: Website Belajar Keperawatan
+Dokumen ini berisi: (1) logika sistem, (2) prompt utama siap tempel ke AI Studio, (3) prompt lanjutan per fase, (4) skema Supabase siap jalankan, (5) kode pencocok checklist OSCE yang sudah saya uji (13 tes lulus), dan (6) daftar uji penerimaan.
+Cara pakai singkat
+1.  Di Supabase: buka SQL Editor, jalankan SQL di bagian 4.
+2.  Di AI Studio: buka Build, tempel Prompt Utama (bagian 2), tempel juga kode di bagian 5 pada tempat yang ditandai.
+3.  Di AI Studio Settings, Secrets: isi SUPABASE_URL dan SUPABASE_ANON_KEY (GEMINI_API_KEY diisi otomatis oleh AI Studio).
+4.  Lanjutkan dengan prompt per fase (bagian 3), lalu uji dengan daftar di bagian 6.
+1. Logika sistem
+1.1 Alur pengguna
+1.  Buka web, belum login: layar Daftar / Masuk (email + sandi). Sudah punya akun: cukup email + sandi.
+2.  Sesi disimpan Supabase Auth, jadi muat ulang atau buka dari perangkat lain tetap masuk.
+3.  Dashboard menampilkan jadwal hari ini, sesi Pomodoro, modul terakhir, soal yang jatuh tempo diulang, dan tombol cepat.
+4.  Alur belajar inti: unggah modul → ringkasan → animasi/ilustrasi → latihan soal → ulangi soal yang salah (flashcard).
+5.  Alur OSCE: unggah modul OSCE → checklist otomatis (bisa diedit) → latihan berbicara → hasil dan analisis.
+1.2 Arsitektur
+Lapisan
+Teknologi
+Tugas
+Klien
+React + TypeScript + Tailwind + Framer Motion
+UI, rekam suara, pemutar animasi
+Server
+Node/Express di AI Studio
+Semua panggilan Gemini (kunci tidak pernah di browser), ekstraksi file, pencarian
+Database dan Auth
+Supabase (Postgres + Auth + Storage), RLS aktif
+Data per pengguna, file modul
+AI
+gemini-3.7-flash (utama), gemini-3.1-pro-preview (mode teliti), gemini-3.1-flash-image (ilustrasi)
+Ringkasan, soal, penilaian OSCE, pencarian dengan Google Search grounding
+Prinsip keamanan: setiap endpoint server memverifikasi token Supabase milik pengguna, sehingga kunci Gemini Anda tidak bisa dipakai orang luar. RLS memastikan pengguna hanya melihat datanya sendiri.
+1.3 Logika tiap fitur
+Fitur
+Logika
+Modul dan ringkasan
+Unggah PDF/DOCX/PPTX/TXT (banyak file). PDF dikirim langsung ke Gemini, DOCX dan PPTX diekstrak teksnya di server. Dokumen panjang dipecah per bab. Ringkasan berlapis: inti 1 menit, ringkasan lengkap, peta konsep, tabel perbandingan, mnemonik, kaitan klinis, istilah penting. Setiap kalimat ditandai dari modul atau tambahan AI. Tombol "jelaskan lebih sederhana" tersedia di tiap bagian.
+Animasi dan gambar
+Gemini membuat adegan berurutan berisi SVG animasi (CSS/SMIL, tanpa script) dan narasi pendek. SVG disanitasi (DOMPurify) dan ditampilkan di wadah aman. Pemutar punya play, jeda, sebelumnya, berikutnya, kecepatan. Ilustrasi gambar lewat model gambar, diberi label ilustrasi AI.
+Agen pencari
+Dua mode: Dari modul saya dan Dari web. Mode web memakai Google Search grounding ditambah PubMed. Jawaban berisi ringkasan, penjelasan, tanda bahaya, dan sitasi bernomor dengan tautan. Sumber diprioritaskan: Kemenkes, WHO, PPNI, CDC, NICE, jurnal bereputasi, buku ajar.
+Latihan soal
+Dibuat dari modul terpilih: pilihan ganda gaya UKMPPN/NCLEX, kasus klinis, benar-salah, isian singkat, tingkat kesulitan Bloom C1-C6. Tiap soal punya pembahasan, alasan opsi lain salah, dan rujukan bagian modul. Soal salah masuk flashcard dengan pengulangan berjarak (SM-2).
+Jadwal dan pengingat
+CRUD jadwal (kuliah, praktikum, ujian, OSCE, tugas), ulang mingguan, beberapa pengingat per jadwal, ekspor .ics. Pengingat berupa toast dan Notification API selama web terbuka.
+KRS
+Input manual atau unggah KRS (PDF/foto) lalu AI mengekstrak daftar mata kuliah untuk dikonfirmasi. Tiap mata kuliah dianalisis: topik perkiraan, prioritas, rencana belajar mingguan, lalu modul bisa ditautkan atau materi dibuatkan.
+Pomodoro
+25/5/15 bisa diatur, dikaitkan ke mata kuliah. Timer memakai selisih waktu (Date.now), bukan hitung per detik, agar akurat saat tab di latar belakang. Sesi tersimpan untuk statistik mingguan.
+OSCE
+Lihat 1.4.
+1.4 Logika OSCE (inti)
+Model data. Satu stasiun berisi banyak item checklist. Tiap item punya groups: daftar grup sinonim. Contoh "Ukur tekanan darah" = grup 1 ["tekanan darah", "tensi"] dan grup 2 ["mmhg", "hasil"]. Item terpenuhi bila semua grup terpenuhi, sebagian bila minimal setengah. Item juga punya critical (wajib, mis. cuci tangan), weight, dan mustOrder.
+Penilaian dua tahap agar fleksibel dan hemat:
+1.  Tahap 1, lokal dan instan. Transkrip suara dinormalisasi (huruf kecil, tanpa tanda baca), distem ringan bahasa Indonesia ("mencuci" menjadi "cuci"), lalu dicocokkan dengan toleransi salah ucap/ketik (jarak edit) dan sisipan kata. Negasi ("tidak cuci tangan") terdeteksi dan tidak dihitung benar.
+2.  Tahap 2, AI sebagai dosen penguji. Hanya item sebagian atau negasi dan item yang berisi angka/dosis/urutan dikirim ke Gemini untuk dinilai maknanya terhadap modul: met | partial | incorrect | missed, disertai kutipan bukti, alasan, dan koreksi. Jika isinya salah, muncul peringatan "Tidak sesuai modul: ..., seharusnya: ...".
+Mode. Latihan: checklist terlihat dan tercentang langsung. Ujian: checklist tersembunyi, penguji AI memberi aba-aba suara, hasil baru dibuka di akhir.
+Hasil akhir. Skor berbobot 0-100, jumlah item sesuai/sebagian/tidak sesuai, total ketidaksesuaian, daftar item kritis yang terlewat, pelanggaran urutan, dan analisis penyampaian: kecepatan bicara (kata/menit), kata pengisi (eh, em, anu), jeda panjang, struktur pembuka-isi-penutup, komunikasi terapeutik (salam, identifikasi pasien, persetujuan tindakan, empati, edukasi). Umpan balik dalam nada suportif: 3 hal yang sudah bagus dan 3 prioritas perbaikan. Ada tombol "ulangi hanya langkah yang salah".
+1.5 Prinsip akurasi dan batas
+• Ringkasan dan penilaian OSCE hanya berpatokan pada modul pengguna. Jika tidak ada di modul, AI menyatakan itu, tidak mengarang.
+• Hasil agen pencari wajib bersitasi. Aplikasi menampilkan catatan: untuk belajar, bukan pengganti keputusan klinis.
+• Pengenalan suara browser (Web Speech API) tidak sempurna di semua browser. Cadangannya: rekam audio lalu transkripsi lewat Gemini di server.
+• Pengingat hanya berbunyi saat web terbuka. Notifikasi saat browser tertutup butuh push server dan dibahas sebagai pengembangan lanjutan.
+2. Prompt Utama untuk AI Studio
+Tempel seluruh isi kotak di bawah ke Build mode.
+Kamu adalah senior full-stack engineer sekaligus UX designer. Bangun aplikasi web lengkap bernama "NurseMate", asisten belajar untuk mahasiswa keperawatan. Bahasa antarmuka: Bahasa Indonesia. Semua fitur harus benar-benar berfungsi (bukan placeholder atau mock), punya state loading, kosong, dan error yang ramah, dan responsif (prioritaskan layar HP). Tujuan utama: MEMPERMUDAH belajar, jadi antarmuka harus bersih, tidak membebani, dan menyenangkan.
+
+## A. ATURAN TEKNIS
+- Full-stack AI Studio: React + TypeScript + Tailwind + Framer Motion di klien; Node/Express di server.
+- Semua panggilan Gemini lewat server memakai GEMINI_API_KEY, tidak pernah dari browser. Setiap endpoint server wajib memverifikasi token Supabase pengguna (header Authorization: Bearer) dengan supabase.auth.getUser, dan menerapkan rate limit per pengguna.
+- Model (taruh di satu file config agar mudah diganti): gemini-3.7-flash sebagai default (ringkasan, soal, chat, penilaian OSCE); gemini-3.1-pro-preview untuk "Mode Teliti" (opsi di UI); gemini-3.1-flash-image untuk ilustrasi.
+- Semua keluaran AI yang dipakai UI harus structured output (responseMimeType application/json + responseSchema), divalidasi dengan zod, dan di-retry sekali bila JSON tidak valid.
+- Supabase: baca SUPABASE_URL dan SUPABASE_ANON_KEY dari Secrets/env. Jika belum ada, tampilkan halaman "Setup" yang menjelaskan cara mengisinya, jangan crash. Semua data pengguna disimpan di Supabase (skema tabel akan saya berikan; asumsikan tabel: profiles, courses, modules, summaries, animations, quizzes, questions, quiz_attempts, flashcards, schedules, pomodoro_sessions, osce_stations, osce_items, osce_attempts, osce_attempt_items, search_history, semuanya punya kolom user_id dengan default auth.uid() dan RLS aktif). JANGAN simpan data pengguna di localStorage; localStorage hanya untuk preferensi tampilan.
+- File modul disimpan di Supabase Storage bucket privat "modules" dengan path {user_id}/{uuid}-{namafile}. Batas 20 MB per file, boleh banyak file sekaligus dengan progress bar per file.
+- Ekstraksi: PDF dikirim langsung ke Gemini; DOCX pakai mammoth; PPTX ekstrak teks slide dengan jszip; TXT/MD langsung. Dokumen panjang dipecah per bab/heading lalu diringkas bertahap dan digabung.
+
+## B. AUTENTIKASI
+- Halaman awal: Daftar (email, sandi, konfirmasi sandi, nama) dan Masuk (email, sandi), tab untuk berpindah. Pakai Supabase Auth email+password (signUp, signInWithPassword). Validasi sandi min. 8 karakter dengan indikator kekuatan, tombol lihat sandi, pesan error jelas dalam Bahasa Indonesia, "Lupa sandi" (resetPasswordForEmail), dan penanganan konfirmasi email.
+- Sesi persisten (persistSession, autoRefreshToken): setelah muat ulang atau buka di perangkat lain, pengguna tetap masuk. Semua halaman lain dilindungi (redirect ke login). Tombol Keluar.
+
+## C. FITUR
+
+1) DASHBOARD: sapaan, jadwal hari ini, timer Pomodoro ringkas, modul terakhir, jumlah flashcard jatuh tempo, ringkasan progres mingguan, tombol cepat (Unggah Modul, Latihan Soal, OSCE, Tanya AI).
+
+2) MODUL DAN RINGKASAN: unggah banyak modul, kelompokkan per mata kuliah, status pemrosesan. Per modul hasilkan: (a) inti 1 menit, (b) ringkasan lengkap bersusun heading, (c) peta konsep interaktif, (d) tabel perbandingan bila relevan, (e) mnemonik/jembatan keledai, (f) kaitan klinis dan contoh kasus singkat, (g) daftar istilah. Bahasa sederhana. Tiap klaim ditandai "dari modul" atau "tambahan AI"; jika info tidak ada di modul, katakan tidak ada, jangan mengarang. Tombol "Jelaskan lebih sederhana", "Beri contoh", dan "Buat animasi" di tiap bagian. Bisa menggabungkan beberapa modul menjadi satu ringkasan.
+
+3) ANIMASI DAN ILUSTRASI: dari modul/topik, AI membuat adegan berurutan (judul, narasi 1-2 kalimat, SVG animasi memakai CSS/SMIL, tanpa script, tanpa referensi eksternal, label berbahasa Indonesia). Jenis: alur proses/patofisiologi, anatomi-fisiologi berlabel dengan highlight, langkah prosedur, perbandingan, kartu mnemonik. Sanitasi SVG dengan DOMPurify dan render di wadah aman. Pemutar: play/jeda, sebelumnya/berikutnya, kecepatan, progress adegan. Tersedia juga "Buat ilustrasi gambar" lewat gemini-3.1-flash-image dengan label "Ilustrasi AI, verifikasi dengan modul". Simpan ke tabel animations.
+
+4) AGEN PENCARI (TANYA AI): chat dengan riwayat dan pertanyaan lanjutan. Mode "Dari modul saya" (jawab berdasarkan teks modul terpilih) dan "Dari web" (Gemini dengan tool google_search grounding + pencarian PubMed lewat E-utilities di server). Format jawaban: jawaban singkat, penjelasan, poin klinis penting, tanda bahaya (red flags), tabel bila membantu, sitasi bernomor dengan tautan, dan tingkat keyakinan. Prioritaskan sumber: Kemenkes RI, WHO, PPNI, CDC, NICE, jurnal bereputasi, buku ajar. Tampilkan catatan "untuk belajar, bukan pengganti keputusan klinis". Simpan ke search_history.
+
+5) LATIHAN SOAL: pilih satu/banyak modul, jenis soal (pilihan ganda gaya UKMPPN/NCLEX, kasus klinis, benar-salah, isian singkat), jumlah, tingkat kesulitan (Bloom C1-C6), topik fokus. Bisa juga unggah soal sendiri lalu AI membuat variasi serupa. Tiap soal: pembahasan, alasan opsi lain salah, rujukan bagian modul. Mode timer opsional. Hasil: skor, analisis topik lemah, tombol "Buat soal remedial dari yang salah". Soal salah otomatis jadi flashcard dengan pengulangan berjarak (SM-2 sederhana, kolom ease/interval/due_at).
+
+6) JADWAL DAN PENGINGAT: tampilan minggu, bulan, dan agenda. Jenis: kuliah, praktikum, ujian, OSCE, tugas, belajar. Ulang mingguan, beberapa pengingat per jadwal (mis. 1 hari, 1 jam, 15 menit sebelumnya). Pengingat berupa toast dalam aplikasi dan Notification API (minta izin dengan penjelasan), dengan pemeriksaan berkala saat aplikasi terbuka. Beri tahu pengguna bahwa pengingat hanya berbunyi saat web terbuka. Ekspor .ics. Tombol "Buat rencana belajar" memakai jadwal ujian + KRS.
+
+7) KRS/MATA KULIAH: input manual atau unggah KRS (PDF/foto) lalu AI mengekstrak daftar (nama, kode, SKS, hari, jam, dosen) untuk dikonfirmasi pengguna. Per mata kuliah tombol "Analisis": daftar topik perkiraan (tandai sebagai estimasi), prioritas, rencana belajar mingguan, serta tombol "Buat materi belajar" dan "Tautkan modul".
+
+8) POMODORO: fokus/istirahat pendek/istirahat panjang (default 25/5/15 setelah 4 sesi, bisa diatur), pilih mata kuliah/modul yang dipelajari. Timer berbasis selisih Date.now agar akurat di tab latar belakang. Bunyi + Notification + judul tab menampilkan sisa waktu. Mode fokus menyembunyikan navigasi. Simpan ke pomodoro_sessions; statistik mingguan dan streak.
+
+9) OSCE (fitur utama):
+- Stasiun: unggah modul OSCE atau tempel daftar langkah; AI mengekstrak menjadi item checklist dengan struktur {id, section, label, groups: string[][] (grup sinonim/kata kunci, semua grup harus terpenuhi), critical, weight, mustOrder}. Pengguna bisa mengedit: tambah/hapus kata kunci (chip), ubah urutan (drag), tandai kritis/wajib berurutan.
+- Latihan bicara: gunakan Web Speech API (lang id-ID, continuous, interimResults) dengan transkrip langsung di layar. Jika tidak didukung, rekam dengan MediaRecorder dan transkripsi lewat Gemini di server. Ada tombol mulai/jeda/selesai dan indikator mikrofon.
+- Penilaian dua tahap. Tahap 1 lokal dan instan: pakai modul src/lib/osceMatcher.js (kode tersedia di bawah, sudah teruji) setiap ada potongan transkrip baru; item yang terpenuhi langsung tercentang dengan animasi centang. Tahap 2 server: item berstatus partial/negated dan item bermuatan angka/dosis/urutan dikirim ke Gemini (debounce setelah jeda bicara 1,5 detik) untuk dinilai maknanya terhadap modul OSCE, keluaran JSON: {itemId, status: met|partial|incorrect|missed, evidence (kutipan ucapan), reason, correction}. Hasil AI boleh menaikkan atau menurunkan status lokal. Jika incorrect, tampilkan peringatan merah lembut "Tidak sesuai modul: <alasan>. Seharusnya: <koreksi>" dengan animasi goyang halus.
+- Mode Latihan (checklist terlihat) dan Mode Ujian (checklist tersembunyi; penguji AI berbicara lewat SpeechSynthesis id-ID: "Silakan mulai", dan di akhir mengajukan 1-2 pertanyaan lanjutan bila ada item kritis terlewat). Karakter penguji: ramah tetapi teliti, tidak menghakimi.
+- Hasil akhir: skor berbobot 0-100, jumlah sesuai/sebagian/tidak sesuai, TOTAL ketidaksesuaian, item kritis terlewat, pelanggaran urutan, analisis penyampaian (kata/menit, kata pengisi, jeda panjang >3 detik, struktur pembuka-isi-penutup, komunikasi terapeutik: salam, identifikasi pasien, persetujuan tindakan, empati, edukasi/penutup), 3 hal yang sudah bagus dan 3 prioritas perbaikan, riwayat percobaan dengan grafik progres, dan tombol "Ulangi hanya langkah yang salah". Simpan ke osce_attempts dan osce_attempt_items.
+
+## D. DESAIN DAN UX
+- Nuansa hangat, cerah, ramah (palet teal/mint + aksen koral, sudut membulat, ikon lucide), mode terang/gelap, mikro-animasi Framer Motion (centang, konfeti kecil saat selesai, transisi halus) dan hormati prefers-reduced-motion.
+- Navigasi bawah di HP, sidebar di desktop. Tipografi besar dan nyaman dibaca. Satu aksi utama per layar. Onboarding singkat 3 langkah untuk pengguna baru. Aksesibilitas: kontras, fokus keyboard, label ARIA.
+- Teks bantuan singkat dan contoh di setiap layar agar tidak membingungkan.
+
+## E. KUALITAS (WAJIB)
+- Tulis unit test (vitest) untuk fungsi murni: osceMatcher (gunakan tes yang saya berikan), penjadwalan SM-2, penghitung timer Pomodoro, parser jadwal/pengingat, dan validasi skema zod. Semua tes harus lulus; jalankan dan perbaiki sebelum menyatakan selesai.
+- Buat README.md: ringkasan, variabel/secret yang dibutuhkan, cara setup Supabase, arsitektur, cara menjalankan tes, dan batasan yang diketahui.
+- Tangani error jaringan, kuota Gemini, file tidak terbaca, dan izin mikrofon dengan pesan jelas dan tombol coba lagi. Jangan ada fitur yang berupa tombol mati.
+- Jangan tampilkan atau log kunci API/token.
+
+## F. URUTAN PEMBANGUNAN
+Bangun bertahap dalam satu proyek dan pastikan tiap fase berjalan sebelum lanjut: Fase 1 fondasi + auth + modul + ringkasan; Fase 2 animasi + soal + flashcard; Fase 3 OSCE; Fase 4 jadwal + KRS + Pomodoro + agen pencari + dashboard. Mulai sekarang dengan Fase 1 dan kerjakan sampai tuntas, lalu tanyakan apakah lanjut ke fase berikutnya.
+
+## G. KODE TERUJI UNTUK DISALIN PERSIS
+Buat src/lib/osceMatcher.js dan src/lib/osceMatcher.test.js dengan isi persis seperti berikut:
+[TEMPEL DI SINI: kode osceMatcher.js dan osceMatcher.test.js dari bagian 5 dokumen]
+3. Prompt lanjutan per fase
+Pakai satu per satu setelah fase sebelumnya berjalan.
+Fase 2
+Lanjut ke Fase 2 sesuai spesifikasi awal: fitur Animasi dan Ilustrasi (adegan SVG animasi + pemutar), Latihan Soal (semua jenis soal, pembahasan, hasil, soal remedial), dan Flashcard SM-2. Sertakan unit test dan perbarui README. Jalankan semua tes dan perbaiki sampai lulus.
+Fase 3
+Lanjut ke Fase 3: fitur OSCE lengkap (editor stasiun, ekstraksi checklist dari modul, mode Latihan dan Ujian, pengenalan suara dengan cadangan rekaman, penilaian dua tahap, halaman hasil dan analisis penyampaian, riwayat dan grafik). Pakai osceMatcher.js yang sudah ada tanpa mengubah perilakunya. Tambahkan tes untuk alur penilaian server (mock Gemini). Perbarui README.
+Fase 4
+Lanjut ke Fase 4: Jadwal dan Pengingat (tampilan minggu/bulan/agenda, pengulangan, Notification API, ekspor .ics), KRS/Mata Kuliah dengan analisis, Pomodoro dengan statistik, Agen Pencari (mode modul dan mode web dengan sitasi), serta Dashboard final. Sertakan tes dan perbarui README. Lakukan audit akhir: tidak ada tombol mati, semua halaman terlindungi login, tidak ada kunci rahasia di klien.
+Perbaikan umum
+Periksa seluruh proyek: jalankan build dan semua tes, perbaiki error, pastikan tidak ada fitur yang berupa placeholder, dan laporkan apa saja yang kamu perbaiki.
+4. Skema Supabase (SQL Editor)
+Jalankan sekali di Supabase, SQL Editor. Skrip ini idempoten (aman dijalankan ulang). Isinya: semua tabel, indeks, trigger pembuatan profil saat daftar, RLS (setiap pengguna hanya melihat datanya sendiri), dan bucket privat modules.
+-- NurseMate: skema Supabase
+create extension if not exists pgcrypto;
+
+-- Profil, dibuat otomatis saat pengguna mendaftar
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  full_name text,
+  university text,
+  created_at timestamptz not null default now()
+);
+
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profiles (id, full_name)
+  values (new.id, coalesce(new.raw_user_meta_data->>'full_name', ''))
+  on conflict (id) do nothing;
+  return new;
+end $$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+alter table public.profiles enable row level security;
+drop policy if exists "profiles_own" on public.profiles;
+create policy "profiles_own" on public.profiles for all
+  using (id = auth.uid()) with check (id = auth.uid());
+
+-- Mata kuliah / KRS
+create table if not exists public.courses (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  name text not null, code text, sks int, semester int, lecturer text,
+  day_of_week int check (day_of_week between 0 and 6),
+  start_time time, end_time time, room text, color text,
+  analysis jsonb,
+  created_at timestamptz not null default now()
+);
+
+-- Modul
+create table if not exists public.modules (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  course_id uuid references public.courses(id) on delete set null,
+  title text not null, file_path text, file_type text, size_bytes bigint,
+  extracted_text text,
+  status text not null default 'uploaded' check (status in ('uploaded','processing','ready','failed')),
+  error text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.summaries (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  module_id uuid not null references public.modules(id) on delete cascade,
+  kind text not null default 'full',
+  content jsonb not null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.animations (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  module_id uuid references public.modules(id) on delete set null,
+  topic text not null,
+  scenes jsonb not null default '[]',
+  created_at timestamptz not null default now()
+);
+
+-- Soal dan flashcard
+create table if not exists public.quizzes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  module_ids uuid[] not null default '{}',
+  title text not null, config jsonb not null default '{}',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.questions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  quiz_id uuid not null references public.quizzes(id) on delete cascade,
+  type text not null check (type in ('mcq','sata','case','truefalse','short')),
+  stem text not null, options jsonb, answer jsonb not null,
+  explanation text, topic text, bloom text, source_ref text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.quiz_attempts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  quiz_id uuid not null references public.quizzes(id) on delete cascade,
+  score numeric, total int, answers jsonb not null default '[]',
+  started_at timestamptz not null default now(), finished_at timestamptz
+);
+
+create table if not exists public.flashcards (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  question_id uuid references public.questions(id) on delete set null,
+  front text not null, back text not null,
+  ease numeric not null default 2.5, interval_days int not null default 0,
+  reps int not null default 0, due_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+
+-- Jadwal dan Pomodoro
+create table if not exists public.schedules (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  course_id uuid references public.courses(id) on delete set null,
+  title text not null,
+  kind text not null default 'kuliah' check (kind in ('kuliah','praktikum','ujian','osce','tugas','belajar')),
+  starts_at timestamptz not null, ends_at timestamptz,
+  repeat_weekly boolean not null default false,
+  remind_minutes int[] not null default '{30}',
+  notes text, done boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.pomodoro_sessions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  course_id uuid references public.courses(id) on delete set null,
+  phase text not null default 'focus' check (phase in ('focus','short_break','long_break')),
+  planned_minutes int not null, actual_minutes int,
+  completed boolean not null default false,
+  started_at timestamptz not null default now(), ended_at timestamptz
+);
+
+-- OSCE
+create table if not exists public.osce_stations (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  title text not null, description text,
+  source_module_id uuid references public.modules(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.osce_items (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  station_id uuid not null references public.osce_stations(id) on delete cascade,
+  position int not null, section text, label text not null,
+  groups jsonb not null default '[]',
+  critical boolean not null default false,
+  weight int not null default 1 check (weight > 0),
+  must_order boolean not null default false,
+  reference_text text
+);
+
+create table if not exists public.osce_attempts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  station_id uuid not null references public.osce_stations(id) on delete cascade,
+  mode text not null check (mode in ('latihan','ujian')),
+  transcript text, duration_seconds int, score numeric, mistakes int, analysis jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.osce_attempt_items (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  attempt_id uuid not null references public.osce_attempts(id) on delete cascade,
+  item_id uuid references public.osce_items(id) on delete set null,
+  status text not null check (status in ('met','partial','incorrect','missed')),
+  evidence text, reason text, correction text
+);
+
+-- Riwayat agen pencari
+create table if not exists public.search_history (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  mode text not null default 'web' check (mode in ('web','modul')),
+  query text not null, answer text, sources jsonb not null default '[]',
+  created_at timestamptz not null default now()
+);
+
+-- Indeks
+create index if not exists idx_modules_user on public.modules (user_id, created_at desc);
+create index if not exists idx_questions_quiz on public.questions (quiz_id);
+create index if not exists idx_flashcards_due on public.flashcards (user_id, due_at);
+create index if not exists idx_schedules_start on public.schedules (user_id, starts_at);
+create index if not exists idx_pomodoro_user on public.pomodoro_sessions (user_id, started_at desc);
+create index if not exists idx_osce_items_station on public.osce_items (station_id, position);
+create index if not exists idx_osce_attempts_user on public.osce_attempts (user_id, created_at desc);
+
+-- RLS: setiap tabel hanya bisa diakses pemiliknya
+do $$
+declare t text;
+begin
+  foreach t in array array[
+    'courses','modules','summaries','animations','quizzes','questions',
+    'quiz_attempts','flashcards','schedules','pomodoro_sessions',
+    'osce_stations','osce_items','osce_attempts','osce_attempt_items','search_history'
+  ] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists %I on public.%I', 'own_' || t, t);
+    execute format('create policy %I on public.%I for all using (user_id = auth.uid()) with check (user_id = auth.uid())', 'own_' || t, t);
+  end loop;
+end $$;
+
+-- Storage: bucket privat, tiap pengguna hanya akses folder miliknya ({user_id}/...)
+insert into storage.buckets (id, name, public) values ('modules', 'modules', false)
+  on conflict (id) do nothing;
+drop policy if exists "modules_own_files" on storage.objects;
+create policy "modules_own_files" on storage.objects for all to authenticated
+  using (bucket_id = 'modules' and (storage.foldername(name))[1] = auth.uid()::text)
+  with check (bucket_id = 'modules' and (storage.foldername(name))[1] = auth.uid()::text);
+Catatan jujur: skrip ini disusun dari pola standar Supabase, tetapi saya tidak punya akses ke proyek Supabase Anda, jadi belum dijalankan di sana. Jika SQL Editor menampilkan error, kirim pesannya ke saya dan saya perbaiki.
+Saat nanti mengirim akses Supabase, cukup kirim Project URL dan anon public key (aman untuk klien karena dilindungi RLS). Jangan pernah mengirim service_role key, ke siapa pun atau ke prompt AI mana pun.
+5. Kode OSCE: pencocok makna dan sesi Live (sudah diuji)
+Empat file di bagian ini sudah saya jalankan dengan Node 22 (node --test): 34 tes, 34 lulus. Saya juga melakukan uji mutasi: pengaman anti-halusinasi sengaja dirusak satu per satu (kutipan bukti selalu dianggap valid, AI boleh menurunkan item yang sudah benar, negasi diabaikan), dan setiap perusakan tertangkap oleh tes. Saat menguji, saya menemukan dan memperbaiki satu bug nyata pada stemmer (akhiran "-i" dibuang sebelum awalan sehingga "mencuci" menjadi "ncuc"). Letakkan semua file di src/lib/.
+src/lib/osceMatcher.js
+// osceMatcher.js - pencocok checklist OSCE (tanpa dependensi, ESM)
+const NEGATIONS = new Set(['tidak', 'tak', 'bukan', 'jangan', 'tanpa', 'belum']);
+const FILLERS = new Set(['eh', 'em', 'emm', 'hmm', 'anu', 'kayak', 'kayaknya', 'gitu']);
+const PREFIXES = ['meng', 'meny', 'peng', 'peny', 'mem', 'men', 'pem', 'pen', 'per', 'ber', 'ter', 'me', 'pe', 'di', 'ke', 'se'];
+const SUFFIXES = ['kan', 'lah', 'kah', 'nya', 'an', 'i'];
+
+export function normalize(text = '') {
+  return text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function stem(word) {
+  if (word.length <= 4) return word;
+  let s = word;
+  // Awalan dulu, lalu akhiran; sisa kata minimal 4 huruf agar tidak over-stemming.
+  for (const pre of PREFIXES) if (s.startsWith(pre) && s.length - pre.length >= 4) { s = s.slice(pre.length); break; }
+  for (const suf of SUFFIXES) if (s.endsWith(suf) && s.length - suf.length >= 4) { s = s.slice(0, -suf.length); break; }
+  return s;
+}
+
+export const tokenize = (text) => normalize(text).split(' ').filter(Boolean);
+
+export function editDistance(a, b) {
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return dp[a.length][b.length];
+}
+
+function sameWord(a, b) {
+  if (a === b) return true;
+  const max = Math.max(a.length, b.length);
+  const limit = max <= 5 ? 0 : max <= 9 ? 1 : 2;
+  return limit > 0 && editDistance(a, b) <= limit;
+}
+
+// Cari frasa (urut, boleh disisipi maksimal maxGap kata) di dalam token transkrip.
+export function findPhrase(textStems, phrase, maxGap = 2) {
+  const p = tokenize(phrase).map(stem);
+  if (!p.length) return null;
+  for (let i = 0; i < textStems.length; i++) {
+    if (!sameWord(textStems[i], p[0])) continue;
+    let pos = i, ok = true;
+    for (let k = 1; k < p.length && ok; k++) {
+      let found = -1;
+      for (let j = pos + 1; j <= pos + 1 + maxGap && j < textStems.length; j++)
+        if (sameWord(textStems[j], p[k])) { found = j; break; }
+      if (found < 0) ok = false; else pos = found;
+    }
+    if (ok) return { start: i, end: pos };
+  }
+  return null;
+}
+
+/**
+ * item: { id, label, groups: string[][], meaning?, verify?, critical?, weight?, mustOrder?, expectNegation? }
+ * groups: setiap grup = daftar sinonim; item "met" bila SEMUA grup terpenuhi.
+ * status: met | partial | negated (perlu verifikasi AI) | missed
+ */
+export function evaluateTranscript(transcript, items) {
+  const tokens = tokenize(transcript);
+  const stems = tokens.map(stem);
+  const results = items.map((item) => {
+    let matched = 0, first = Infinity, negated = false, evidence = '';
+    for (const group of item.groups) {
+      let hit = null;
+      for (const alt of group) { hit = findPhrase(stems, alt); if (hit) break; }
+      if (hit) {
+        matched++; first = Math.min(first, hit.start);
+        const before = tokens.slice(Math.max(0, hit.start - 3), hit.start);
+        if (!item.expectNegation && before.some((t) => NEGATIONS.has(t))) negated = true;
+        if (!evidence) evidence = tokens.slice(Math.max(0, hit.start - 3), hit.end + 4).join(' ');
+      }
+    }
+    const ratio = item.groups.length ? matched / item.groups.length : 0;
+    const status = negated ? 'negated' : ratio === 1 ? 'met' : ratio >= 0.5 ? 'partial' : 'missed';
+    return { id: item.id, status, ratio, firstIndex: first === Infinity ? -1 : first, evidence };
+  });
+
+  // Pemeriksaan urutan untuk item mustOrder
+  const ordered = items.map((it, i) => ({ it, r: results[i] })).filter((x) => x.it.mustOrder && x.r.status === 'met');
+  let last = -1;
+  for (const x of ordered) {
+    if (x.r.firstIndex < last) x.r.outOfOrder = true; else last = x.r.firstIndex;
+  }
+
+  return { results, ...summarize(items, results) };
+}
+
+/** Hitung skor, jumlah kesalahan, item kritis terlewat, dan antrean tinjauan AI. */
+export function summarize(items, results) {
+  const totalWeight = items.reduce((s, it) => s + (it.weight ?? 1), 0);
+  const earned = items.reduce((s, it, i) => {
+    const r = results[i]; const w = it.weight ?? 1;
+    return s + (r.status === 'met' ? w : r.status === 'partial' ? w * 0.5 : 0);
+  }, 0);
+  return {
+    score: totalWeight ? Math.round((earned / totalWeight) * 100) : 0,
+    mistakes: results.filter((r) => ['missed', 'negated', 'incorrect'].includes(r.status) || r.outOfOrder).length,
+    criticalMissed: items.filter((it, i) => it.critical && results[i].status !== 'met').map((it) => it.id),
+    needsAiReview: results.filter((r) => (r.status === 'partial' || r.status === 'negated') && r.source !== 'ai').map((r) => r.id),
+  };
+}
+
+/**
+ * Item mana yang perlu dinilai maknanya oleh AI:
+ * semua item yang belum 'met', ditambah item bertanda verify (angka/dosis/nilai),
+ * kecuali yang sudah pernah diputuskan AI (alreadyJudged).
+ */
+export function selectForSemanticReview(items, results, alreadyJudged = new Set()) {
+  return items
+    .filter((it, i) => !alreadyJudged.has(it.id) && (results[i].status !== 'met' || it.verify))
+    .map((it) => it.id);
+}
+
+/**
+ * Anti-halusinasi: kutipan bukti dari AI harus benar-benar ada di transkrip.
+ * Syarat: minimal 2 kata, dan >= 80% kata (setelah stem) muncul di transkrip.
+ */
+export function evidenceInTranscript(transcript, evidence = '') {
+  const e = tokenize(evidence).map(stem);
+  if (e.length < 2) return false;
+  const t = tokenize(transcript).map(stem);
+  const found = e.filter((w) => t.some((x) => sameWord(x, w))).length;
+  return found / e.length >= 0.8;
+}
+
+/**
+ * Gabungkan putusan makna dari AI (teks atau Live API) ke hasil pencocokan lokal.
+ * verdict: { id, status: 'met'|'partial'|'incorrect'|'missed', evidence, reason?, correction? }
+ * Aturan:
+ *  - met      : diterima bila kutipan ada di transkrip dan tidak mengandung negasi (menaikkan missed/partial/negated -> met).
+ *  - partial  : diterima bila kutipan valid dan status lokal 'missed' (-> partial).
+ *  - incorrect: diterima bila kutipan valid DAN ada reason + correction (isi salah, mis. angka/dosis/langkah keliru).
+ *  - missed   : tidak pernah menurunkan item yang sudah 'met' secara lokal (hanya ditandai disputed).
+ */
+export function mergeVerdicts(transcript, items, local, verdicts = []) {
+  const results = local.results.map((r) => ({ ...r }));
+  for (const v of verdicts) {
+    const idx = items.findIndex((it) => it.id === v.id);
+    if (idx < 0) continue;
+    const r = results[idx];
+    const evOk = evidenceInTranscript(transcript, v.evidence);
+    const evNegated = tokenize(v.evidence || '').some((t) => NEGATIONS.has(t)) && !items[idx].expectNegation;
+    if (v.status === 'met' && evOk && !evNegated) {
+      Object.assign(r, { status: 'met', source: 'ai', evidence: v.evidence, reason: v.reason ?? '' });
+      delete r.outOfOrder;
+    } else if (v.status === 'partial' && evOk && r.status === 'missed') {
+      Object.assign(r, { status: 'partial', source: 'ai', evidence: v.evidence, reason: v.reason ?? '' });
+    } else if (v.status === 'incorrect' && evOk && v.reason && v.correction) {
+      Object.assign(r, { status: 'incorrect', source: 'ai', evidence: v.evidence, reason: v.reason, correction: v.correction });
+    } else if (v.status === 'missed' && r.status === 'met') {
+      r.disputed = true;
+    } else if (v.status === 'missed' && r.source !== 'ai' && r.status === 'negated') {
+      r.source = 'ai';
+    }
+  }
+  return { results, ...summarize(items, results) };
+}
+
+export function analyzeDelivery(transcript, durationSeconds) {
+  const tokens = tokenize(transcript);
+  const fillers = tokens.filter((t) => FILLERS.has(t)).length;
+  const wpm = durationSeconds > 0 ? Math.round((tokens.length / durationSeconds) * 60) : 0;
+  return {
+    words: tokens.length, wpm, fillers,
+    fillerPer100: tokens.length ? +((fillers / tokens.length) * 100).toFixed(1) : 0,
+    pace: wpm === 0 ? 'unknown' : wpm < 90 ? 'terlalu lambat' : wpm > 170 ? 'terlalu cepat' : 'ideal',
+  };
+}
+src/lib/osceMatcher.test.js (jalankan dengan node --test, atau ganti node:test dengan vitest)
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalize, stem, editDistance, evaluateTranscript, analyzeDelivery, mergeVerdicts, evidenceInTranscript, selectForSemanticReview } from './osceMatcher.js';
+
+const items = [
+  { id: 'salam', label: 'Memberi salam & memperkenalkan diri', groups: [['selamat pagi', 'selamat siang', 'assalamualaikum', 'halo'], ['perkenalkan', 'nama saya', 'saya perawat']], weight: 1 },
+  { id: 'cuci', label: 'Cuci tangan', groups: [['cuci tangan', 'handrub', 'hand rub']], critical: true, weight: 2, mustOrder: true },
+  { id: 'tensi', label: 'Ukur tekanan darah', groups: [['tekanan darah', 'tensi'], ['mmhg', 'milimeter', 'hasil']], weight: 2, mustOrder: true },
+];
+
+test('normalize: huruf kecil, tanpa tanda baca', () => assert.equal(normalize('  Halo,  Bapak! '), 'halo bapak'));
+test('stem: imbuhan dasar', () => { assert.equal(stem('mencuci'), 'cuci'); assert.equal(stem('cuci'), 'cuci'); });
+test('editDistance', () => { assert.equal(editDistance('tekan', 'tekann'), 1); assert.equal(editDistance('a', 'a'), 0); });
+
+test('cocok persis + sinonim', () => {
+  const r = evaluateTranscript('Selamat pagi bapak, perkenalkan nama saya Rina', items);
+  assert.equal(r.results.find((x) => x.id === 'salam').status, 'met');
+});
+test('imbuhan: "mencuci tangan" cocok dengan "cuci tangan"', () => {
+  const r = evaluateTranscript('sekarang saya mencuci tangan dulu', items);
+  assert.equal(r.results.find((x) => x.id === 'cuci').status, 'met');
+});
+test('salah ketik/ucap ringan ditoleransi', () => {
+  const r = evaluateTranscript('saya ukur tekannan darah bapak hasilnya 120 mmHg', items);
+  assert.equal(r.results.find((x) => x.id === 'tensi').status, 'met');
+});
+test('sebagian grup -> partial', () => {
+  const r = evaluateTranscript('saya ukur tekanan darah', items);
+  assert.equal(r.results.find((x) => x.id === 'tensi').status, 'partial');
+  assert.ok(r.needsAiReview.includes('tensi'));
+});
+test('negasi terdeteksi, tidak dihitung benar', () => {
+  const r = evaluateTranscript('saya tidak cuci tangan sebelum tindakan', items);
+  assert.equal(r.results.find((x) => x.id === 'cuci').status, 'negated');
+  assert.ok(r.criticalMissed.includes('cuci'));
+});
+test('tidak disebut -> missed + kritis terdata', () => {
+  const r = evaluateTranscript('selamat pagi nama saya Rina', items);
+  assert.equal(r.results.find((x) => x.id === 'cuci').status, 'missed');
+  assert.deepEqual(r.criticalMissed, ['cuci']);
+  assert.ok(r.mistakes >= 2);
+});
+test('urutan salah ditandai', () => {
+  const r = evaluateTranscript('ukur tekanan darah hasil 120 baru cuci tangan', items);
+  // tensi disebut sebelum cuci tangan, padahal di checklist cuci tangan lebih dulu
+  assert.equal(r.results.find((x) => x.id === 'tensi').outOfOrder, true);
+  assert.ok(!r.results.find((x) => x.id === 'cuci').outOfOrder);
+});
+test('skor berbobot 0-100, semua benar = 100', () => {
+  const r = evaluateTranscript('halo nama saya Rina, saya cuci tangan, lalu ukur tensi hasil 120 mmhg', items);
+  assert.equal(r.score, 100);
+  assert.equal(r.mistakes, 0);
+});
+test('transkrip kosong tidak error', () => {
+  const r = evaluateTranscript('', items);
+  assert.equal(r.score, 0);
+});
+test('analisis penyampaian: WPM & filler', () => {
+  const d = analyzeDelivery('eh jadi saya anu cuci tangan dulu ya em', 6);
+  assert.equal(d.fillers, 3);
+  assert.ok(d.wpm > 0);
+});
+
+// ---------- Pencocokan berbasis makna (putusan AI digabung ke hasil lokal) ----------
+const itemsSem = [
+  { id: 'cuci', label: 'Cuci tangan', groups: [['cuci tangan']], critical: true, weight: 2 },
+  { id: 'inform', label: 'Menjelaskan tindakan & meminta persetujuan', groups: [['informed consent', 'persetujuan']], weight: 1 },
+  { id: 'dosis', label: 'Dosis paracetamol 500 mg', groups: [['paracetamol'], ['500 mg']], weight: 2, verify: true },
+];
+
+test('makna sama, kata beda: AI menaikkan missed -> met bila kutipan ada di transkrip', () => {
+  const tr = 'sebelum menyentuh pasien saya bersihkan kedua tangan dengan sabun dan air mengalir';
+  const local = evaluateTranscript(tr, itemsSem);
+  assert.equal(local.results[0].status, 'missed');
+  const m = mergeVerdicts(tr, itemsSem, local, [{ id: 'cuci', status: 'met', evidence: 'saya bersihkan kedua tangan dengan sabun dan air mengalir' }]);
+  assert.equal(m.results[0].status, 'met');
+  assert.equal(m.results[0].source, 'ai');
+  assert.ok(!m.criticalMissed.includes('cuci'));
+});
+test('anti-halusinasi: kutipan yang tidak ada di transkrip ditolak', () => {
+  const tr = 'selamat pagi bapak';
+  const local = evaluateTranscript(tr, itemsSem);
+  const m = mergeVerdicts(tr, itemsSem, local, [{ id: 'cuci', status: 'met', evidence: 'saya mencuci tangan dengan antiseptik' }]);
+  assert.equal(m.results[0].status, 'missed');
+  assert.ok(m.criticalMissed.includes('cuci'));
+});
+test('kutipan bernegasi tidak bisa dipakai untuk met', () => {
+  const tr = 'saya tidak perlu membersihkan tangan lagi';
+  const local = evaluateTranscript(tr, itemsSem);
+  const m = mergeVerdicts(tr, itemsSem, local, [{ id: 'cuci', status: 'met', evidence: 'tidak perlu membersihkan tangan' }]);
+  assert.notEqual(m.results[0].status, 'met');
+});
+test('persetujuan dengan kata lain dinilai met oleh AI', () => {
+  const tr = 'bapak, boleh saya lakukan pengukuran sekarang, apakah bapak setuju';
+  const local = evaluateTranscript(tr, itemsSem);
+  const m = mergeVerdicts(tr, itemsSem, local, [{ id: 'inform', status: 'met', evidence: 'boleh saya lakukan pengukuran sekarang apakah bapak setuju' }]);
+  assert.equal(m.results[1].status, 'met');
+});
+test('isi salah: incorrect butuh kutipan valid + reason + correction', () => {
+  const tr = 'saya berikan paracetamol 1000 mg tiga kali sehari';
+  const local = evaluateTranscript(tr, itemsSem);
+  assert.equal(local.results[2].status, 'partial');
+  const bad = mergeVerdicts(tr, itemsSem, local, [{ id: 'dosis', status: 'incorrect', evidence: 'paracetamol 1000 mg' }]);
+  assert.notEqual(bad.results[2].status, 'incorrect');
+  const ok = mergeVerdicts(tr, itemsSem, local, [{ id: 'dosis', status: 'incorrect', evidence: 'paracetamol 1000 mg tiga kali sehari', reason: 'Dosis tidak sesuai modul', correction: '500 mg' }]);
+  assert.equal(ok.results[2].status, 'incorrect');
+  assert.ok(ok.mistakes >= 1);
+  assert.equal(ok.results[2].correction, '500 mg');
+});
+test('AI tidak boleh menurunkan item yang sudah met secara lokal (hanya disputed)', () => {
+  const tr = 'saya cuci tangan dulu';
+  const local = evaluateTranscript(tr, itemsSem);
+  const m = mergeVerdicts(tr, itemsSem, local, [{ id: 'cuci', status: 'missed', evidence: '' }]);
+  assert.equal(m.results[0].status, 'met');
+  assert.equal(m.results[0].disputed, true);
+});
+test('id tidak dikenal diabaikan; skor dihitung ulang', () => {
+  const tr = 'saya bersihkan tangan dengan sabun dan air mengalir';
+  const local = evaluateTranscript(tr, itemsSem);
+  const before = local.score;
+  const m = mergeVerdicts(tr, itemsSem, local, [
+    { id: 'xxx', status: 'met', evidence: 'bersihkan tangan dengan sabun' },
+    { id: 'cuci', status: 'met', evidence: 'bersihkan tangan dengan sabun dan air mengalir' },
+  ]);
+  assert.ok(m.score > before);
+});
+test('evidenceInTranscript: syarat minimal 2 kata & 80% cocok', () => {
+  assert.equal(evidenceInTranscript('saya cuci tangan dulu', 'cuci tangan'), true);
+  assert.equal(evidenceInTranscript('saya cuci tangan dulu', 'cuci'), false);
+  assert.equal(evidenceInTranscript('saya cuci tangan dulu', 'pasang infus sekarang'), false);
+});
+test('selectForSemanticReview: yang belum met + item verify, kecuali sudah dinilai AI', () => {
+  const tr = 'saya cuci tangan lalu berikan paracetamol 500 mg';
+  const local = evaluateTranscript(tr, itemsSem);
+  assert.deepEqual(selectForSemanticReview(itemsSem, local.results), ['inform', 'dosis']);
+  assert.deepEqual(selectForSemanticReview(itemsSem, local.results, new Set(['dosis'])), ['inform']);
+});
+src/lib/osceLive.js (instruksi dosen penguji, tool pencentang, token sementara, pengelola sesi, audio)
+// osceLive.js - fungsi murni untuk sesi Gemini Live OSCE (tanpa dependensi, ESM)
+import { evaluateTranscript, mergeVerdicts } from './osceMatcher.js';
+
+export const LIVE_MODEL = 'gemini-3.8-live';
+const STATUSES = ['met', 'partial', 'incorrect', 'missed'];
+
+// Deklarasi fungsi yang dipanggil model untuk mencentang checklist.
+export const UPDATE_CHECKLIST_TOOL = {
+  functionDeclarations: [{
+    name: 'update_checklist',
+    description: 'Catat penilaian item checklist OSCE berdasarkan ucapan mahasiswa. Panggil segera setelah satu atau lebih item jelas terpenuhi, sebagian, atau keliru.',
+    behavior: 'NON_BLOCKING',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        updates: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              item_id: { type: 'STRING', description: 'id item pada checklist' },
+              status: { type: 'STRING', enum: STATUSES },
+              evidence: { type: 'STRING', description: 'Kutipan persis dari ucapan mahasiswa yang menjadi dasar penilaian' },
+              reason: { type: 'STRING', description: 'Alasan singkat (wajib untuk incorrect)' },
+              correction: { type: 'STRING', description: 'Seharusnya bagaimana menurut modul (wajib untuk incorrect)' },
+            },
+            required: ['item_id', 'status', 'evidence'],
+          },
+        },
+      },
+      required: ['updates'],
+    },
+  }],
+};
+
+export function buildExaminerInstruction(station, mode = 'latihan') {
+  const list = station.items.map((it, i) =>
+    `${i + 1}. [${it.id}] ${it.label}${it.meaning ? ` | makna inti: ${it.meaning}` : ''}${it.critical ? ' | KRITIS' : ''}${it.verify ? ' | periksa angka/nilai dengan teliti' : ''}`).join('\n');
+  const common = [
+    `Kamu adalah dosen penguji OSCE keperawatan yang ramah namun teliti. Stasiun: "${station.title}".`,
+    'Mahasiswa akan menjelaskan/memperagakan tindakan secara lisan. Tugasmu mendengarkan dan MENCATAT dengan memanggil fungsi update_checklist.',
+    '', 'CHECKLIST:', list, '',
+    'ATURAN PENILAIAN MAKNA:',
+    '- Nilai berdasarkan MAKNA, bukan kata. Tandai met bila inti langkah tersampaikan walau memakai kata lain (sinonim, bahasa awam, istilah Inggris, susunan kalimat berbeda).',
+    '- partial bila hanya sebagian inti tersampaikan. incorrect bila isinya bertentangan dengan checklist/modul (angka, dosis, urutan, teknik); wajib isi reason dan correction singkat.',
+    '- Penolakan atau negasi ("tidak perlu cuci tangan") bukan met.',
+    '- evidence WAJIB kutipan kata-kata mahasiswa yang benar-benar diucapkan. Jangan mengarang kutipan.',
+    '- Hanya gunakan checklist ini sebagai acuan benar-salah; jangan menambah standar dari pengetahuanmu sendiri.',
+  ];
+  const style = mode === 'ujian'
+    ? ['', 'MODE UJIAN:', '- Ucapkan hanya "Silakan mulai." sekali di awal. Selama ujian JANGAN berbicara, JANGAN memberi petunjuk atau koreksi; tetap panggil update_checklist secara diam-diam.',
+       '- Setelah menerima teks "SELESAI", ajukan maksimal 2 pertanyaan lanjutan singkat, terutama bila ada item KRITIS yang belum terpenuhi.']
+    : ['', 'MODE LATIHAN:', '- Panggil update_checklist segera begitu ada item yang jelas; boleh beberapa item sekaligus.',
+       '- Bila ada item incorrect, selipkan SATU kalimat koreksi lembut (maksimal 15 kata) lalu diam. Selain itu jangan berbicara.'];
+  return [...common, ...style].join('\n');
+}
+
+/** Konfigurasi token sementara: instruksi & tool dikunci di server agar checklist ujian tidak terlihat di browser. */
+export function buildLiveTokenConfig(station, mode, now = Date.now()) {
+  return {
+    uses: 1,
+    expireTime: new Date(now + 30 * 60 * 1000).toISOString(),
+    newSessionExpireTime: new Date(now + 60 * 1000).toISOString(),
+    liveConnectConstraints: {
+      model: LIVE_MODEL,
+      config: {
+        responseModalities: ['AUDIO'],
+        sessionResumption: {},
+        contextWindowCompression: { slidingWindow: {} },
+        inputAudioTranscription: {},
+        outputAudioTranscription: {},
+        systemInstruction: buildExaminerInstruction(station, mode),
+        tools: [UPDATE_CHECKLIST_TOOL],
+      },
+    },
+  };
+}
+
+/**
+ * Terapkan panggilan fungsi update_checklist dari model.
+ * Mengembalikan { merged, response }. `response` dikirim balik ke model sebagai functionResponse
+ * agar model tahu mana yang diterima/ditolak (mis. kutipan tidak ada di transkrip).
+ */
+export function applyUpdateChecklist(args, { transcript, items, local }) {
+  const raw = Array.isArray(args?.updates) ? args.updates : [];
+  const verdicts = raw
+    .filter((u) => u && typeof u.item_id === 'string' && STATUSES.includes(u.status))
+    .map((u) => ({ id: u.item_id, status: u.status, evidence: u.evidence ?? '', reason: u.reason, correction: u.correction }));
+  const merged = mergeVerdicts(transcript, items, local, verdicts);
+  const accepted = [], rejected = [], acceptedVerdicts = [];
+  for (const v of verdicts) {
+    const idx = items.findIndex((it) => it.id === v.id);
+    if (idx < 0) { rejected.push({ id: v.id, why: 'id tidak dikenal' }); continue; }
+    const r = merged.results[idx];
+    if ((r.source === 'ai' && r.status === v.status) || v.status === 'missed') { accepted.push(v.id); acceptedVerdicts.push(v); }
+    else rejected.push({ id: v.id, why: 'bukti tidak ada di transkrip, mengandung negasi, atau alasan/koreksi kurang' });
+  }
+  return { merged, acceptedVerdicts, response: { ok: rejected.length === 0, accepted, rejected } };
+}
+
+/**
+ * Pengelola sesi OSCE di klien: menyimpan transkrip dan putusan AI yang diterima,
+ * sehingga hasil tetap konsisten ketika transkrip bertambah panjang.
+ * Putusan terbaru untuk satu item menggantikan yang lama (mahasiswa boleh meralat ucapannya).
+ */
+export function createOsceSession(items) {
+  let transcript = '';
+  const verdicts = new Map();
+  const snapshot = () => mergeVerdicts(transcript, items, evaluateTranscript(transcript, items), [...verdicts.values()]);
+  return {
+    get transcript() { return transcript; },
+    addTranscript(text) { transcript = `${transcript} ${text ?? ''}`.trim(); return snapshot(); },
+    applyToolCall(args) {
+      const local = evaluateTranscript(transcript, items);
+      const { acceptedVerdicts, response } = applyUpdateChecklist(args, { transcript, items, local });
+      for (const v of acceptedVerdicts) verdicts.set(v.id, v);
+      return { snapshot: snapshot(), response };
+    },
+    snapshot,
+  };
+}
+
+// ---------- Audio (PCM16 little-endian mono) ----------
+export function downsampleTo16k(input, inRate, outRate = 16000) {
+  if (inRate === outRate) return input;
+  const ratio = inRate / outRate;
+  const out = new Float32Array(Math.floor(input.length / ratio));
+  for (let i = 0; i < out.length; i++) {
+    const start = Math.floor(i * ratio), end = Math.min(Math.floor((i + 1) * ratio), input.length);
+    let sum = 0; for (let j = start; j < end; j++) sum += input[j];
+    out[i] = sum / Math.max(1, end - start);
+  }
+  return out;
+}
+export function floatToPcm16(float32) {
+  const out = new Int16Array(float32.length);
+  for (let i = 0; i < float32.length; i++) {
+    const s = Math.max(-1, Math.min(1, float32[i]));
+    out[i] = s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff);
+  }
+  return out;
+}
+export function pcm16ToFloat(int16) {
+  const out = new Float32Array(int16.length);
+  for (let i = 0; i < int16.length; i++) out[i] = int16[i] / (int16[i] < 0 ? 0x8000 : 0x7fff);
+  return out;
+}
+export function int16ToBase64(int16) {
+  const bytes = new Uint8Array(int16.buffer, int16.byteOffset, int16.byteLength);
+  if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
+  let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+export function base64ToInt16(b64) {
+  const bytes = typeof Buffer !== 'undefined' ? new Uint8Array(Buffer.from(b64, 'base64'))
+    : Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  return new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
+}
+src/lib/osceLive.test.js
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { evaluateTranscript } from './osceMatcher.js';
+import {
+  LIVE_MODEL, UPDATE_CHECKLIST_TOOL, buildExaminerInstruction, buildLiveTokenConfig, applyUpdateChecklist,
+  downsampleTo16k, floatToPcm16, pcm16ToFloat, int16ToBase64, base64ToInt16, createOsceSession,
+} from './osceLive.js';
+
+const station = {
+  title: 'Pemeriksaan tekanan darah',
+  items: [
+    { id: 'cuci', label: 'Cuci tangan', meaning: 'membersihkan tangan sebelum tindakan', groups: [['cuci tangan']], critical: true, weight: 2 },
+    { id: 'tensi', label: 'Ukur tekanan darah', groups: [['tekanan darah'], ['mmhg']], verify: true },
+  ],
+};
+
+test('instruksi: memuat id item, makna inti, penanda kritis & verify', () => {
+  const t = buildExaminerInstruction(station, 'latihan');
+  assert.match(t, /\[cuci\]/); assert.match(t, /makna inti: membersihkan tangan/); assert.match(t, /KRITIS/); assert.match(t, /periksa angka/);
+  assert.match(t, /MODE LATIHAN/);
+});
+test('instruksi mode ujian: dilarang berbicara/memberi petunjuk', () => {
+  const t = buildExaminerInstruction(station, 'ujian');
+  assert.match(t, /MODE UJIAN/); assert.match(t, /JANGAN berbicara/); assert.doesNotMatch(t, /MODE LATIHAN/);
+});
+test('deklarasi tool: non-blocking dan field wajib', () => {
+  const fn = UPDATE_CHECKLIST_TOOL.functionDeclarations[0];
+  assert.equal(fn.name, 'update_checklist'); assert.equal(fn.behavior, 'NON_BLOCKING');
+  assert.deepEqual(fn.parameters.properties.updates.items.required, ['item_id', 'status', 'evidence']);
+});
+test('token config: sekali pakai, kedaluwarsa wajar, konfigurasi terkunci', () => {
+  const now = Date.UTC(2026, 11, 2, 10, 0, 0);
+  const c = buildLiveTokenConfig(station, 'ujian', now);
+  assert.equal(c.uses, 1);
+  assert.ok(new Date(c.newSessionExpireTime) < new Date(c.expireTime));
+  assert.equal(c.liveConnectConstraints.model, LIVE_MODEL);
+  const cfg = c.liveConnectConstraints.config;
+  assert.deepEqual(cfg.responseModalities, ['AUDIO']);
+  assert.ok(cfg.sessionResumption && cfg.contextWindowCompression && cfg.inputAudioTranscription);
+  assert.match(cfg.systemInstruction, /MODE UJIAN/);
+});
+test('applyUpdateChecklist: terima valid, tolak kutipan palsu & id asing', () => {
+  const tr = 'sebelum mulai saya bersihkan tangan saya dengan sabun dan air mengalir';
+  const local = evaluateTranscript(tr, station.items);
+  const { merged, response } = applyUpdateChecklist({ updates: [
+    { item_id: 'cuci', status: 'met', evidence: 'saya bersihkan tangan saya dengan sabun dan air mengalir' },
+    { item_id: 'tensi', status: 'met', evidence: 'tekanan darah bapak 120 per 80 mmHg' },
+    { item_id: 'zzz', status: 'met', evidence: 'apa saja' },
+  ] }, { transcript: tr, items: station.items, local });
+  assert.equal(merged.results[0].status, 'met');
+  assert.equal(merged.results[1].status, 'missed');
+  assert.deepEqual(response.accepted, ['cuci']);
+  assert.deepEqual(response.rejected.map((r) => r.id).sort(), ['tensi', 'zzz']);
+  assert.equal(response.ok, false);
+});
+test('applyUpdateChecklist: argumen rusak tidak melempar error', () => {
+  const local = evaluateTranscript('', station.items);
+  const { response } = applyUpdateChecklist({ updates: [null, { item_id: 5 }, { item_id: 'cuci', status: 'ngawur' }] }, { transcript: '', items: station.items, local });
+  assert.equal(response.accepted.length, 0);
+  const r2 = applyUpdateChecklist(undefined, { transcript: '', items: station.items, local });
+  assert.equal(r2.response.ok, true);
+});
+test('audio: downsample 48k -> 16k memberi 1/3 panjang', () => {
+  const out = downsampleTo16k(new Float32Array(4800).fill(0.5), 48000);
+  assert.equal(out.length, 1600); assert.ok(Math.abs(out[10] - 0.5) < 1e-6);
+  assert.equal(downsampleTo16k(new Float32Array(10), 16000).length, 10);
+});
+test('audio: float -> pcm16 meng-clamp & round-trip base64 utuh', () => {
+  const pcm = floatToPcm16(Float32Array.from([0, 1, -1, 2, -2, 0.5]));
+  assert.deepEqual(Array.from(pcm), [0, 32767, -32768, 32767, -32768, 16384]);
+  const back = base64ToInt16(int16ToBase64(pcm));
+  assert.deepEqual(Array.from(back), Array.from(pcm));
+  const f = pcm16ToFloat(pcm);
+  assert.ok(Math.abs(f[1] - 1) < 1e-6 && Math.abs(f[2] + 1) < 1e-6);
+});
+
+test('sesi: transkrip bertahap mencentang item secara lokal', () => {
+  const s = createOsceSession(station.items);
+  assert.equal(s.addTranscript('selamat pagi').results[0].status, 'missed');
+  assert.equal(s.addTranscript('saya cuci tangan dulu').results[0].status, 'met');
+});
+test('sesi: putusan makna dari AI bertahan saat transkrip terus bertambah', () => {
+  const s = createOsceSession(station.items);
+  s.addTranscript('sebelum mulai saya bersihkan tangan dengan sabun dan air mengalir');
+  const { snapshot, response } = s.applyToolCall({ updates: [{ item_id: 'cuci', status: 'met', evidence: 'saya bersihkan tangan dengan sabun dan air mengalir' }] });
+  assert.equal(snapshot.results[0].status, 'met'); assert.equal(response.ok, true);
+  const after = s.addTranscript('lalu saya pasang manset di lengan kiri bapak');
+  assert.equal(after.results[0].status, 'met');
+  assert.equal(after.results[0].source, 'ai');
+});
+test('sesi: kutipan palsu ditolak dan tidak tersimpan', () => {
+  const s = createOsceSession(station.items);
+  s.addTranscript('selamat pagi bapak');
+  const { response } = s.applyToolCall({ updates: [{ item_id: 'cuci', status: 'met', evidence: 'saya mencuci tangan dengan antiseptik' }] });
+  assert.equal(response.ok, false);
+  assert.equal(s.addTranscript('silakan duduk').results[0].status, 'missed');
+});
+test('sesi: mahasiswa meralat, putusan terbaru menggantikan yang lama', () => {
+  const items = [{ id: 'dosis', label: 'Dosis 500 mg', groups: [['paracetamol'], ['500 mg']], verify: true }];
+  const s = createOsceSession(items);
+  s.addTranscript('saya berikan paracetamol 1000 mg');
+  let r = s.applyToolCall({ updates: [{ item_id: 'dosis', status: 'incorrect', evidence: 'berikan paracetamol 1000 mg', reason: 'Dosis tidak sesuai modul', correction: '500 mg' }] });
+  assert.equal(r.snapshot.results[0].status, 'incorrect');
+  s.addTranscript('maaf maksud saya paracetamol 500 mg');
+  r = s.applyToolCall({ updates: [{ item_id: 'dosis', status: 'met', evidence: 'maksud saya paracetamol 500 mg' }] });
+  assert.equal(r.snapshot.results[0].status, 'met');
+});
+Batas matcher yang perlu Anda tahu: pencocokan lokal bersifat leksikal (kata kunci), jadi ia cepat tetapi tidak memahami makna. Itu sebabnya ada Tahap 2 (AI) untuk semua item yang belum tercentang dan item bermuatan angka/dosis. Kata yang sangat pendek (4 huruf atau kurang) harus cocok persis agar tidak salah centang.
+6. Pencocokan berdasarkan makna (kata kunci berbeda, makna sama)
+Item OSCE kini tercentang bila maknanya sama, walau kata kuncinya berbeda: "saya bersihkan kedua tangan dengan sabun dan air mengalir" mencentang item "Cuci tangan". Ini dikerjakan tiga lapis, dari yang tercepat.
+Lapis
+Cara kerja
+Kecepatan
+Contoh
+1. Kata kunci lokal
+Sinonim, imbuhan, salah ucap ringan, kata sisipan
+Instan, di browser
+"mencuci tangan" cocok "cuci tangan"
+2. Sinonim luas dari AI
+Saat checklist dibuat dari modul, AI mengisi groups dengan sinonim, bahasa awam, dan istilah Inggris, serta meaning (inti langkah dalam satu kalimat)
+Sekali, saat membuat stasiun
+"tensi", "BP", "cek tekanan darah"
+3. Putusan makna oleh AI
+Gemini menilai ucapan terhadap meaning, lewat teks (Mode Standar) atau Live API (Mode Live)
+1-4 detik
+"bersihkan kedua tangan dengan sabun" mencentang Cuci tangan
+Pengaman anti-keliru (semuanya dicakup tes dan lolos uji mutasi):
+• Kutipan bukti dari AI harus benar-benar ada di transkrip (minimal 2 kata, 80% cocok). Kutipan karangan ditolak.
+• Kutipan bernegasi ("tidak perlu cuci tangan") tidak bisa dipakai untuk mencentang.
+• AI tidak bisa menurunkan item yang sudah benar secara lokal; item itu hanya ditandai disputed untuk ditinjau.
+• Status "tidak sesuai" wajib memuat kutipan valid, alasan, dan koreksi.
+• Putusan terbaru menggantikan yang lama, jadi mahasiswa yang meralat ("maaf, maksud saya 500 mg") dinilai ulang.
+Dua kolom baru pada item checklist: meaning (inti langkah; makin jelas makin akurat) dan verify (diisi true untuk langkah bermuatan angka, dosis, atau nilai, agar selalu diperiksa AI walau kata kuncinya cocok). Jika Anda sudah menjalankan SQL bagian 4 sebelum pembaruan ini, jalankan tambahan berikut:
+alter table public.osce_items add column if not exists meaning text;
+alter table public.osce_items add column if not exists verify boolean not null default false;
+Batas yang jujur: penilaian makna oleh AI bisa keliru, terutama pada istilah yang sangat spesifik. Anggap ini alat latihan, bukan pengganti penguji sungguhan.
+7. Cara memakai Gemini Live API untuk OSCE
+Live API membuat dosen penguji yang mendengarkan langsung (suara ke suara), mencentang checklist lewat pemanggilan fungsi, dan bisa menegur lembut saat isinya keliru. Model yang dipakai: gemini-3.8-live (stabil). Model gemini-3.1-flash-live-preview sudah berstatus legacy.
+7.1 Mode Standar atau Mode Live
+
+Mode Standar
+Mode Live
+Suara ke teks
+Web Speech API di browser
+Transkripsi bawaan Gemini
+Penilaian makna
+Gemini teks setelah Anda jeda 1,5 detik
+Model Live memanggil update_checklist saat mendengar
+Penguji berbicara
+Suara browser
+Suara Gemini, bisa menyela lembut
+Biaya
+Lebih rendah
+Lebih tinggi (audio terus mengalir)
+Dukungan browser
+Terbaik di Chrome/Edge
+Browser modern dengan mikrofon
+Saran: bangun keduanya. Mode Standar menjadi cadangan jika Live bermasalah atau kuota habis.
+7.2 Alur kerja
+1.  Klien meminta token: POST /api/live-token berisi stationId dan mode, dengan token login Supabase.
+2.  Server memverifikasi pengguna, memuat stasiun (RLS menjamin milik pengguna), lalu membuat token sementara dengan buildLiveTokenConfig. Instruksi penguji, tool, dan transkripsi dikunci di token, jadi tidak bisa diubah dari browser. Kunci Gemini asli tidak pernah keluar dari server.
+3.  Klien menyambung langsung ke Gemini memakai token itu (WebSocket).
+4.  Mikrofon direkam, diturunkan ke 16 kHz, diubah ke PCM16, dikirim tiap sekitar 100 milidetik.
+5.  Pesan masuk ditangani: transkrip mencentang item lokal secara instan; panggilan update_checklist diproses createOsceSession lalu dijawab dengan sendToolResponse; audio penguji diputar pada 24 kHz; sinyal interrupted mengosongkan antrean suara.
+6.  Untuk sesi panjang, sessionResumption dan contextWindowCompression sudah disertakan di token. Saat koneksi terputus (sekitar 10 menit), sambungkan ulang dengan handle terakhir memakai token yang sama.
+7.  Selesai: kirim audioStreamEnd, lalu teks SELESAI. Tampilkan hasil dari snapshot() dan analyzeDelivery, simpan ke Supabase, tutup sesi.
+Di Mode Ujian, checklist hanya disembunyikan dari tampilan; datanya tetap ada di browser untuk pencocok lokal. Audio penguji hanya diputar untuk "Silakan mulai" dan pertanyaan akhir.
+7.3 Kode sambungan
+Contoh ini mengikuti dokumentasi resmi Live API dan memakai fungsi yang sudah teruji di bagian 5. Bagian sambungan jaringannya belum saya jalankan, karena di sini saya tidak punya kunci API atau akses ke layanan Live. Verifikasinya ada di uji nomor 22-24.
+Server (Node di AI Studio)
+import { GoogleGenAI } from '@google/genai';
+import { buildLiveTokenConfig, LIVE_MODEL } from './src/lib/osceLive.js';
+
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+
+app.post('/api/live-token', requireSupabaseUser, async (req, res) => {
+  const mode = req.body.mode === 'ujian' ? 'ujian' : 'latihan';
+  // loadStation: ambil stasiun + item milik pengguna (RLS), petakan must_order -> mustOrder
+  const station = await loadStation(req.supabase, req.body.stationId);
+  if (!station) return res.status(404).json({ error: 'Stasiun tidak ditemukan' });
+  const token = await ai.authTokens.create({ config: buildLiveTokenConfig(station, mode) });
+  res.json({ token: token.name, model: LIVE_MODEL });
+});
+Klien (React)
+import { GoogleGenAI } from '@google/genai';
+import { createOsceSession, downsampleTo16k, floatToPcm16, int16ToBase64, base64ToInt16 } from './lib/osceLive.js';
+
+const { token, model } = await api('/api/live-token', { stationId, mode });
+const osce = createOsceSession(station.items);
+const ai = new GoogleGenAI({ apiKey: token });
+
+const session = await ai.live.connect({
+  model,
+  config: { responseModalities: ['AUDIO'] }, // instruksi, tool, transkripsi sudah dikunci di token
+  callbacks: {
+    onmessage: (msg) => {
+      const c = msg.serverContent;
+      if (c?.inputTranscription?.text) render(osce.addTranscript(c.inputTranscription.text));
+      for (const p of c?.modelTurn?.parts ?? [])
+        if (p.inlineData && shouldPlayExaminerAudio()) enqueue24k(base64ToInt16(p.inlineData.data));
+      if (c?.interrupted) clearPlaybackQueue();
+      if (msg.toolCall) {
+        const functionResponses = msg.toolCall.functionCalls.map((fc) => {
+          const { snapshot, response } = osce.applyToolCall(fc.args);
+          render(snapshot);
+          return { id: fc.id, name: fc.name, response };
+        });
+        session.sendToolResponse({ functionResponses });
+      }
+    },
+    onerror: (e) => showError(e),
+    onclose: () => handleClose(),
+  },
+});
+
+// Dipanggil dari AudioWorklet tiap ~100 ms (inRate = audioContext.sampleRate)
+function onMicChunk(float32, inRate) {
+  const pcm = floatToPcm16(downsampleTo16k(float32, inRate));
+  session.sendRealtimeInput({ audio: { data: int16ToBase64(pcm), mimeType: 'audio/pcm;rate=16000' } });
+}
+
+// Saat selesai
+session.sendRealtimeInput({ audioStreamEnd: true });
+session.sendRealtimeInput({ text: 'SELESAI' });
+Catatan penting untuk uji nomor 24: pada gemini-3.8-live, pemanggilan fungsi bersifat non-blocking secara bawaan dan mendukung penjadwalan respons (SILENT, WHEN_IDLE, INTERRUPTED). Agar model tidak membacakan hasil pencatatan, periksa di halaman "Live API Tool Use" cara mengisi penjadwalan SILENT pada respons fungsi, lalu terapkan pada functionResponses di atas.
+7.4 Batas dan biaya
+• Sesi audio tanpa kompresi sekitar 15 menit dan satu koneksi sekitar 10 menit; karena itu resumption dan kompresi sudah dipasang.
+• Satu sesi hanya satu modalitas respons (AUDIO). Teks diperoleh dari transkripsi.
+• Token sementara sekali pakai: sesi harus dimulai dalam 1 menit sejak dibuat, dan berlaku 30 menit.
+• Pakai headset agar suara penguji tidak terdengar mikrofon dan memicu gema.
+• Audio masuk ditagih selama sesi berjalan. Batasi durasi (mis. 15 menit per percobaan) dan beri rate limit per pengguna.
+• Belum bisa saya pastikan apakah pratinjau AI Studio mengizinkan WebSocket langsung ke Google. Jika diblokir, minta agen membuat relay WebSocket lewat server Node (kunci tetap di server).
+8. Daftar uji penerimaan (jalankan setelah AI Studio selesai membangun)
+No
+Skenario
+Hasil yang diharapkan
+1
+Daftar dengan email dan sandi baru
+Akun terbuat, masuk ke dashboard (atau diminta konfirmasi email)
+2
+Muat ulang halaman / buka di perangkat lain
+Tetap login, data masih ada
+3
+Masuk dengan sandi salah
+Pesan error jelas, tidak crash
+4
+Akses halaman dalam tanpa login
+Diarahkan ke halaman masuk
+5
+Unggah 3 modul PDF sekaligus
+Progress per file, ketiganya muncul dengan status siap
+6
+Buat ringkasan modul
+Inti 1 menit, ringkasan, peta konsep, mnemonik; tiap bagian bertanda dari modul / tambahan AI
+7
+Tanya hal yang tidak ada di modul (mode modul)
+AI menyatakan tidak ada di modul, tidak mengarang
+8
+Buat animasi dari satu topik
+Adegan berurutan, bisa play/jeda/maju/mundur, tanpa error konsol
+9
+Buat 10 soal dari 1 modul
+Pembahasan dan rujukan modul ada; skor dan topik lemah tampil
+10
+Jawab soal salah
+Muncul di flashcard; jatuh tempo bertambah sesuai SM-2
+11
+Tanya agen pencari (mode web)
+Jawaban dengan sitasi bernomor dan tautan yang bisa dibuka
+12
+Tambah jadwal dengan pengingat 15 menit
+Toast dan notifikasi muncul tepat waktu saat web terbuka
+13
+Unggah KRS
+Daftar mata kuliah terekstrak dan bisa dikonfirmasi/diedit
+14
+Pomodoro 25 menit, pindah tab 2 menit
+Sisa waktu tetap akurat, sesi tersimpan
+15
+Unggah modul OSCE
+Checklist terbentuk; kata kunci bisa diedit; kritis bisa ditandai
+16
+OSCE latihan: ucapkan "mencuci tangan"
+Item cuci tangan langsung tercentang
+17
+OSCE latihan: ucapkan "saya tidak cuci tangan"
+Tidak tercentang; muncul peringatan
+18
+OSCE latihan: sebut langkah dengan isi salah (mis. nilai/dosis keliru)
+Peringatan "Tidak sesuai modul" beserta koreksi
+19
+OSCE selesai
+Skor, total ketidaksesuaian, item kritis terlewat, analisis penyampaian, riwayat tersimpan
+20
+Cek keamanan: buka DevTools, cari kunci Gemini / service_role
+Tidak ditemukan di klien
+21
+Jalankan npm test
+Semua tes lulus
+9. Catatan penting
+• Verifikasi model: nama model (gemini-3.7-flash, gemini-3.1-pro-preview, gemini-3.1-flash-image) saya cek dari dokumentasi Gemini API per hari ini. Nama bisa berubah; letaknya sengaja dipusatkan di satu file config.
+• Supabase di AI Studio: integrasi bawaan AI Studio otomatis untuk Firebase. Untuk Supabase, kuncinya dimasukkan manual lewat Secrets, itulah mengapa prompt meminta halaman Setup. Karena itu Anda bisa membangun dulu dan mengisi Supabase belakangan.
+• Akurasi konten medis: ringkasan dan penilaian OSCE berpatokan pada modul Anda. Selalu cocokkan hal kritis (dosis, prosedur) dengan modul dan dosen, terutama untuk animasi dan ilustrasi buatan AI.
+• Biaya: tiap pengguna yang memakai web ini memakai kuota Gemini dari kunci Anda. Rate limit per pengguna sudah diminta di prompt; pantau penggunaan jika web dibagikan.

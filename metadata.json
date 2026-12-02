@@ -1,0 +1,6 @@
+{
+  "name": "NurseMate",
+  "description": "Asisten belajar keperawatan lengkap: ringkasan modul, animasi konsep, latihan soal UKMPPN/NCLEX, flashcard SM-2, latihan OSCE suara, jadwal, KRS, Pomodoro, dan agen pencari klinis.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
